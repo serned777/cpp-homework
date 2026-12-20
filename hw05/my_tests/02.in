@@ -1,0 +1,9 @@
+2 4 2
+2
+PUT a AB
+PUT b CD
+COMMIT
+2
+CLONE b copy
+PUT a EF
+COMMIT
