@@ -1,9 +1,0 @@
-2 4 2
-2
-PUT a AB
-PUT b CD
-COMMIT
-2
-CLONE a copy
-PUT a EF
-COMMIT
