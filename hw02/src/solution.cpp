@@ -144,6 +144,7 @@ void solve(std::istream& input, std::ostream& output) {
     }
 }
 
+#if !__has_include("solve.hpp")
 namespace {
 void run(std::istream& source) {
     std::string bytes{std::istreambuf_iterator<char>(source), std::istreambuf_iterator<char>()};
@@ -181,3 +182,4 @@ int main(int argc, char* argv[]) {
     }
     return std::cout ? 0 : 1;
 }
+#endif
