@@ -1,0 +1,8 @@
+5 2 1 1
+app 2 2 lib stable
+src 0 0
+spare 1 1 src
+stable 5 0
+lib 3 1 src
+src
+app

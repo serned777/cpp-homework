@@ -1,0 +1,18 @@
+4 10 3
+3
+PUT rev9646 BC66BC67BC66BC
+CLONE rev9646 snapshot
+PUT index BC66
+COMMIT
+5
+PUT rev9646 BC67BC67BC
+PUT patch 68BC68
+APPEND rev9646 patch
+DROP patch
+DROP snapshot
+COMMIT
+3
+CLONE rev9646 draft
+APPEND draft draft
+DROP rev9646
+ABORT
