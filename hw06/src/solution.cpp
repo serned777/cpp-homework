@@ -1,13 +1,7 @@
-#include <exception>
-#include <fstream>
-#include <iostream>
 #include <istream>
-#include <iterator>
 #include <map>
 #include <ostream>
-#include <sstream>
 #include <string>
-#include <utility>
 #include <vector>
 
 struct Target {
@@ -18,21 +12,38 @@ struct Target {
     int finish = -1;
 };
 
-void mark_targets(std::map<std::string, Target>& targets) {
+void mark_needed(std::map<std::string, Target>& targets) {
     bool changed = true;
     while (changed) {
         changed = false;
-        for (auto& entry : targets) {
-            Target& target = entry.second;
-            for (const std::string& name : target.dependencies) {
-                Target& dependency = targets.at(name);
-                if (target.needed && !dependency.needed) {
-                    dependency.needed = true;
+        for (const auto& [name, target] : targets) {
+            if (!target.needed) {
+                continue;
+            }
+            for (const std::string& dependency : target.dependencies) {
+                Target& required = targets.at(dependency);
+                if (!required.needed) {
+                    required.needed = true;
                     changed = true;
                 }
-                if (dependency.outdated && !target.outdated) {
+            }
+        }
+    }
+}
+
+void mark_outdated(std::map<std::string, Target>& targets) {
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (auto& [name, target] : targets) {
+            if (target.outdated) {
+                continue;
+            }
+            for (const std::string& dependency : target.dependencies) {
+                if (targets.at(dependency).outdated) {
                     target.outdated = true;
                     changed = true;
+                    break;
                 }
             }
         }
@@ -74,6 +85,34 @@ struct Job {
     std::string name;
 };
 
+std::string first_ready_job(const std::map<std::string, Target>& targets, int time) {
+    for (const auto& [name, target] : targets) {
+        if (!in_plan(target)) {
+            continue;
+        }
+        if (target.finish != -1) {
+            continue;
+        }
+        if (ready(target, targets, time)) {
+            return name;
+        }
+    }
+    return "";
+}
+
+int next_finish(const std::vector<int>& free_at, int time) {
+    int next = 0;
+    for (int finish : free_at) {
+        if (finish <= time) {
+            continue;
+        }
+        if (next == 0 || finish < next) {
+            next = finish;
+        }
+    }
+    return next;
+}
+
 void solve(std::istream& input, std::ostream& output) {
     int target_count, worker_count, change_count, request_count;
     input >> target_count >> worker_count >> change_count >> request_count;
@@ -102,45 +141,36 @@ void solve(std::istream& input, std::ostream& output) {
         targets.at(name).needed = true;
     }
 
-    mark_targets(targets);
+    mark_needed(targets);
+    mark_outdated(targets);
     int remaining = count_matching(targets, in_plan);
     std::vector<Job> jobs;
     std::vector<int> free_at(worker_count + 1, 0);
-    for (int time = 0; remaining > 0; ++time) {
-        bool new_work_possible = false;
-        std::vector<int> free_workers;
-        for (int i = 1; i <= worker_count; ++i) {
-            if (free_at[i] == time) {
-                new_work_possible = true;
+    int time = 0;
+    while (remaining > 0) {
+        for (int worker = 1; worker <= worker_count; ++worker) {
+            if (free_at[worker] > time) {
+                continue;
             }
-            if (free_at[i] <= time) {
-                free_workers.push_back(i);
-            }
-        }
-        if (!new_work_possible) {
-            continue;
-        }
 
-        std::size_t next = 0;
-        for (auto& entry : targets) {
-            if (next == free_workers.size()) {
+            std::string name = first_ready_job(targets, time);
+            if (name.empty()) {
                 break;
             }
-            Target& target = entry.second;
-            if (!in_plan(target) || target.finish != -1) {
-                continue;
-            }
-            if (!ready(target, targets, time)) {
-                continue;
-            }
 
-            int worker = free_workers[next];
-            ++next;
-            target.finish = time + target.duration;
-            free_at[worker] = target.finish;
-            jobs.push_back({time, target.finish, worker, entry.first});
+            Target& target = targets.at(name);
+            Job job;
+            job.name = name;
+            job.worker = worker;
+            job.start = time;
+            job.end = time + target.duration;
+            jobs.push_back(job);
+
+            target.finish = job.end;
+            free_at[worker] = job.end;
             --remaining;
         }
+        time = next_finish(free_at, time);
     }
 
     int last_finish = 0;
@@ -154,43 +184,3 @@ void solve(std::istream& input, std::ostream& output) {
         output << job.start << ' ' << job.end << ' ' << job.worker << ' ' << job.name << '\n';
     }
 }
-
-#if !__has_include("solve.hpp")
-namespace {
-void run(std::istream& source) {
-    std::string bytes{std::istreambuf_iterator<char>(source), std::istreambuf_iterator<char>()};
-    std::size_t next = 0;
-    const std::size_t first = bytes.starts_with("\xEF\xBB\xBF") ? 3 : 0;
-    for (std::size_t i = first; i < bytes.size(); ++i) {
-        if (bytes[i] == '\r' && i + 1 < bytes.size() && bytes[i + 1] == '\n') continue;
-        bytes[next++] = bytes[i];
-    }
-    bytes.resize(next);
-    std::istringstream input(std::move(bytes));
-    solve(input, std::cout);
-}
-}
-
-int main(int argc, char* argv[]) {
-    if (argc > 2) {
-        std::cerr << "Usage: program [input-file]\n";
-        return 2;
-    }
-    try {
-        if (argc == 1) {
-            run(std::cin);
-        } else {
-            std::ifstream file(argv[1]);
-            if (!file) {
-                std::cerr << "Cannot open input file.\n";
-                return 2;
-            }
-            run(file);
-        }
-    } catch (const std::exception& error) {
-        std::cerr << error.what() << '\n';
-        return 1;
-    }
-    return std::cout ? 0 : 1;
-}
-#endif

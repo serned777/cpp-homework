@@ -1,12 +1,6 @@
-#include <exception>
-#include <fstream>
-#include <iostream>
 #include <istream>
-#include <iterator>
 #include <ostream>
-#include <sstream>
 #include <string>
-#include <utility>
 #include <vector>
 
 struct Ticket {
@@ -25,7 +19,7 @@ struct Request {
 };
 
 int find_block(const std::vector<std::string>& seats, int from, int to, int size) {
-    int count = 0;
+    int consecutive = 0;
     int places = static_cast<int>(seats[from].size()) - 1;
     for (int seat = 1; seat <= places; ++seat) {
         bool free = true;
@@ -37,11 +31,11 @@ int find_block(const std::vector<std::string>& seats, int from, int to, int size
         }
 
         if (free) {
-            ++count;
+            ++consecutive;
         } else {
-            count = 0;
+            consecutive = 0;
         }
-        if (count == size) {
+        if (consecutive == size) {
             return seat - size + 1;
         }
     }
@@ -49,19 +43,27 @@ int find_block(const std::vector<std::string>& seats, int from, int to, int size
 }
 
 Ticket find_ticket(const std::vector<std::string>& seats, const Request& group) {
-    int first = find_block(seats, group.from, group.to, group.size);
-    if (first != 0) {
-        return {first, 0, 0};
+    Ticket ticket;
+    ticket.first = find_block(seats, group.from, group.to, group.size);
+    if (ticket.first != 0) {
+        return ticket;
     }
 
-    for (int change = group.to - 1; change > group.from; --change) {
-        first = find_block(seats, group.from, change, group.size);
-        int second = find_block(seats, change, group.to, group.size);
-        if (first != 0 && second != 0) {
-            return {first, change, second};
+    for (int station = group.to - 1; station > group.from; --station) {
+        int before = find_block(seats, group.from, station, group.size);
+        if (before == 0) {
+            continue;
+        }
+
+        int after = find_block(seats, station, group.to, group.size);
+        if (after != 0) {
+            ticket.first = before;
+            ticket.change = station;
+            ticket.second = after;
+            return ticket;
         }
     }
-    return {};
+    return ticket;
 }
 
 void mark_seats(std::vector<std::string>& seats, const Request& group, char value) {
@@ -81,6 +83,26 @@ void try_to_seat(std::vector<std::string>& seats, Request& group) {
     group.ticket = find_ticket(seats, group);
     if (group.ticket.first != 0) {
         mark_seats(seats, group, 'X');
+    }
+}
+
+void cancel_request(std::vector<std::string>& seats, std::vector<Request>& groups, int id) {
+    for (Request& group : groups) {
+        if (group.id != id) {
+            continue;
+        }
+        group.cancelled = true;
+        if (group.ticket.first == 0) {
+            return;
+        }
+        mark_seats(seats, group, '.');
+        break;
+    }
+
+    for (Request& group : groups) {
+        if (!group.cancelled && group.ticket.first == 0) {
+            try_to_seat(seats, group);
+        }
     }
 }
 
@@ -104,26 +126,8 @@ void solve(std::istream& input, std::ostream& output) {
             groups.push_back(group);
             ++active;
         } else {
-            bool seats_freed = false;
-            for (Request& group : groups) {
-                if (group.id == id) {
-                    group.cancelled = true;
-                    --active;
-                    if (group.ticket.first != 0) {
-                        mark_seats(seats, group, '.');
-                        seats_freed = true;
-                    }
-                    break;
-                }
-            }
-
-            if (seats_freed) {
-                for (Request& waiting : groups) {
-                    if (!waiting.cancelled && waiting.ticket.first == 0) {
-                        try_to_seat(seats, waiting);
-                    }
-                }
-            }
+            cancel_request(seats, groups, id);
+            --active;
         }
     }
 
@@ -143,43 +147,3 @@ void solve(std::istream& input, std::ostream& output) {
         }
     }
 }
-
-#if !__has_include("solve.hpp")
-namespace {
-void run(std::istream& source) {
-    std::string bytes{std::istreambuf_iterator<char>(source), std::istreambuf_iterator<char>()};
-    std::size_t next = 0;
-    const std::size_t first = bytes.starts_with("\xEF\xBB\xBF") ? 3 : 0;
-    for (std::size_t i = first; i < bytes.size(); ++i) {
-        if (bytes[i] == '\r' && i + 1 < bytes.size() && bytes[i + 1] == '\n') continue;
-        bytes[next++] = bytes[i];
-    }
-    bytes.resize(next);
-    std::istringstream input(std::move(bytes));
-    solve(input, std::cout);
-}
-}
-
-int main(int argc, char* argv[]) {
-    if (argc > 2) {
-        std::cerr << "Usage: program [input-file]\n";
-        return 2;
-    }
-    try {
-        if (argc == 1) {
-            run(std::cin);
-        } else {
-            std::ifstream file(argv[1]);
-            if (!file) {
-                std::cerr << "Cannot open input file.\n";
-                return 2;
-            }
-            run(file);
-        }
-    } catch (const std::exception& error) {
-        std::cerr << error.what() << '\n';
-        return 1;
-    }
-    return std::cout ? 0 : 1;
-}
-#endif

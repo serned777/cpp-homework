@@ -1,12 +1,7 @@
-#include <exception>
-#include <fstream>
-#include <iostream>
 #include <istream>
-#include <iterator>
 #include <map>
 #include <memory>
 #include <ostream>
-#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -37,10 +32,18 @@ struct File {
 struct Dictionary {
     std::map<std::string, std::shared_ptr<const Block>> blocks;
 
+    void add_block(File& file, Block& block) {
+        std::string key = block.data;
+        if (blocks.find(key) == blocks.end()) {
+            blocks[key] = std::make_shared<const Block>(std::move(block));
+        }
+        file.blocks.push_back(blocks.at(key));
+    }
+
     int bytes() const {
         int total = 0;
-        for (const auto& entry : blocks) {
-            total += static_cast<int>(entry.first.size());
+        for (const auto& [data, block] : blocks) {
+            total += static_cast<int>(data.size());
         }
         return total;
     }
@@ -54,8 +57,7 @@ struct Archive {
     }
 
     void collect(Dictionary& known) const {
-        for (const auto& entry : files) {
-            const File& file = entry.second;
+        for (const auto& [name, file] : files) {
             for (const auto& block : file.blocks) {
                 known.blocks[block->data] = block;
             }
@@ -70,23 +72,78 @@ struct Archive {
 
         File file;
         int length = static_cast<int>(data.size());
-        int i = 0;
-        while (i < length) {
-            Block block;
-            for (int j = 0; j < block_size && i < length; ++j) {
-                block.data += data[i];
-                ++i;
+        for (int start = 0; start < length; start += block_size) {
+            int end = start + block_size;
+            if (end > length) {
+                end = length;
             }
 
-            std::string key = block.data;
-            if (known.blocks.find(key) == known.blocks.end()) {
-                known.blocks[key] = std::make_shared<const Block>(std::move(block));
+            Block block;
+            for (int i = start; i < end; ++i) {
+                block.data += data[i];
             }
-            file.blocks.push_back(known.blocks.at(key));
+            known.add_block(file, block);
         }
         files[name] = file;
     }
 };
+
+struct Operation {
+    std::string command;
+    std::string name;
+    std::string argument;
+};
+
+Operation read_operation(std::istream& input) {
+    Operation operation;
+    input >> operation.command >> operation.name;
+    if (operation.command != "DROP") {
+        input >> operation.argument;
+    }
+    return operation;
+}
+
+bool execute(const Operation& operation, Archive& draft, const Archive& original,
+             int block_size) {
+    const std::string& name = operation.name;
+
+    if (operation.command == "PUT") {
+        std::string data = operation.argument;
+        if (data == "-") {
+            data = "";
+        }
+        draft.put(name, data, block_size, original);
+        return true;
+    }
+
+    if (!draft.exists(name)) {
+        return false;
+    }
+
+    if (operation.command == "DROP") {
+        draft.files.erase(name);
+        return true;
+    }
+
+    if (operation.command == "CLONE") {
+        const std::string& copy_name = operation.argument;
+        draft.files[copy_name] = draft.files.at(name);
+        return true;
+    }
+
+    if (operation.command == "APPEND") {
+        const std::string& source = operation.argument;
+        if (!draft.exists(source)) {
+            return false;
+        }
+
+        std::string data = draft.files.at(name).text();
+        data += draft.files.at(source).text();
+        draft.put(name, data, block_size, original);
+        return true;
+    }
+    return false;
+}
 
 void solve(std::istream& input, std::ostream& output) {
     int block_size, capacity, count;
@@ -100,41 +157,9 @@ void solve(std::istream& input, std::ostream& output) {
         input >> operations;
         bool valid = true;
         for (int i = 0; i < operations; ++i) {
-            std::string command, name, argument;
-            input >> command >> name;
-            if (command != "DROP") {
-                input >> argument;
-            }
-            if (!valid) {
-                continue;
-            }
-
-            if (command == "PUT") {
-                if (argument == "-") {
-                    argument = "";
-                }
-                draft.put(name, argument, block_size, archive);
-                continue;
-            }
-
-            if (!draft.exists(name)) {
-                valid = false;
-                continue;
-            }
-            if (command == "DROP") {
-                draft.files.erase(name);
-            }
-            if (command == "CLONE") {
-                draft.files[argument] = draft.files.at(name);
-            }
-            if (command == "APPEND") {
-                if (!draft.exists(argument)) {
-                    valid = false;
-                    continue;
-                }
-                std::string data = draft.files.at(name).text();
-                data += draft.files.at(argument).text();
-                draft.put(name, data, block_size, archive);
+            Operation operation = read_operation(input);
+            if (valid) {
+                valid = execute(operation, draft, archive, block_size);
             }
         }
 
@@ -159,51 +184,11 @@ void solve(std::istream& input, std::ostream& output) {
     archive.collect(saved);
     output << "ARCHIVE " << archive.files.size() << ' '
            << saved.blocks.size() << ' ' << saved.bytes() << '\n';
-    for (const auto& entry : archive.files) {
-        std::string data = entry.second.text();
+    for (const auto& [name, file] : archive.files) {
+        std::string data = file.text();
         if (data.empty()) {
             data = "-";
         }
-        output << entry.first << ' ' << data << '\n';
+        output << name << ' ' << data << '\n';
     }
 }
-
-#if !__has_include("solve.hpp")
-namespace {
-void run(std::istream& source) {
-    std::string bytes{std::istreambuf_iterator<char>(source), std::istreambuf_iterator<char>()};
-    std::size_t next = 0;
-    const std::size_t first = bytes.starts_with("\xEF\xBB\xBF") ? 3 : 0;
-    for (std::size_t i = first; i < bytes.size(); ++i) {
-        if (bytes[i] == '\r' && i + 1 < bytes.size() && bytes[i + 1] == '\n') continue;
-        bytes[next++] = bytes[i];
-    }
-    bytes.resize(next);
-    std::istringstream input(std::move(bytes));
-    solve(input, std::cout);
-}
-}
-
-int main(int argc, char* argv[]) {
-    if (argc > 2) {
-        std::cerr << "Usage: program [input-file]\n";
-        return 2;
-    }
-    try {
-        if (argc == 1) {
-            run(std::cin);
-        } else {
-            std::ifstream file(argv[1]);
-            if (!file) {
-                std::cerr << "Cannot open input file.\n";
-                return 2;
-            }
-            run(file);
-        }
-    } catch (const std::exception& error) {
-        std::cerr << error.what() << '\n';
-        return 1;
-    }
-    return std::cout ? 0 : 1;
-}
-#endif

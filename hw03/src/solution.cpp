@@ -1,13 +1,7 @@
 #include <algorithm>
-#include <exception>
-#include <fstream>
-#include <iostream>
 #include <istream>
-#include <iterator>
 #include <ostream>
-#include <sstream>
 #include <string>
-#include <utility>
 #include <vector>
 
 struct Event {
@@ -63,7 +57,10 @@ void record_event(std::vector<Event>& attempts, const Event& event) {
 void score_problem(TeamResult& team, int problem, const std::vector<Event>& attempts) {
     int wrong = 0;
     for (const Event& attempt : attempts) {
-        if (attempt.team != team.name || attempt.problem != problem) {
+        if (attempt.team != team.name) {
+            continue;
+        }
+        if (attempt.problem != problem || attempt.verdict == "VOID") {
             continue;
         }
         if (attempt.verdict == "WA") {
@@ -71,7 +68,8 @@ void score_problem(TeamResult& team, int problem, const std::vector<Event>& atte
         }
         if (attempt.verdict == "OK") {
             ++team.solved;
-            team.penalty += attempt.minute + 20 * wrong;
+            int problem_penalty = attempt.minute + 20 * wrong;
+            team.penalty += problem_penalty;
             return;
         }
     }
@@ -88,14 +86,17 @@ void print_table(std::ostream& output, std::vector<TeamResult> results,
 
     std::sort(results.begin(), results.end(), higher_in_table);
     int place = 1;
-    for (std::size_t i = 0; i < results.size(); ++i) {
-        const TeamResult& team = results[i];
-        if (i > 0) {
-            const TeamResult& previous = results[i - 1];
-            if (team.solved != previous.solved || team.penalty != previous.penalty) {
-                place = static_cast<int>(i) + 1;
-            }
+    int number = 0;
+    int previous_solved = -1;
+    int previous_penalty = -1;
+
+    for (const TeamResult& team : results) {
+        ++number;
+        if (team.solved != previous_solved || team.penalty != previous_penalty) {
+            place = number;
         }
+        previous_solved = team.solved;
+        previous_penalty = team.penalty;
         output << place << ' ' << team.name << ' ' << team.solved << ' ' << team.penalty << '\n';
     }
 }
@@ -118,59 +119,18 @@ void solve(std::istream& input, std::ostream& output) {
     }
     std::sort(journal.begin(), journal.end(), earlier_event);
 
-    std::vector<Event> attempts;
-    int i = 0;
-    while (i < event_count && journal[i].key <= freeze) {
-        record_event(attempts, journal[i]);
-        ++i;
-    }
-    output << "FROZEN\n";
-    print_table(output, teams, attempts, problem_count);
-
-    while (i < event_count) {
-        record_event(attempts, journal[i]);
-        ++i;
-    }
-    output << "FINAL\n";
-    print_table(output, teams, attempts, problem_count);
-}
-
-#if !__has_include("solve.hpp")
-namespace {
-void run(std::istream& source) {
-    std::string bytes{std::istreambuf_iterator<char>(source), std::istreambuf_iterator<char>()};
-    std::size_t next = 0;
-    const std::size_t first = bytes.starts_with("\xEF\xBB\xBF") ? 3 : 0;
-    for (std::size_t i = first; i < bytes.size(); ++i) {
-        if (bytes[i] == '\r' && i + 1 < bytes.size() && bytes[i + 1] == '\n') continue;
-        bytes[next++] = bytes[i];
-    }
-    bytes.resize(next);
-    std::istringstream input(std::move(bytes));
-    solve(input, std::cout);
-}
-}
-
-int main(int argc, char* argv[]) {
-    if (argc > 2) {
-        std::cerr << "Usage: program [input-file]\n";
-        return 2;
-    }
-    try {
-        if (argc == 1) {
-            run(std::cin);
-        } else {
-            std::ifstream file(argv[1]);
-            if (!file) {
-                std::cerr << "Cannot open input file.\n";
-                return 2;
-            }
-            run(file);
+    std::vector<Event> frozen_attempts;
+    std::vector<Event> all_attempts;
+    for (const Event& event : journal) {
+        if (event.key <= freeze) {
+            record_event(frozen_attempts, event);
         }
-    } catch (const std::exception& error) {
-        std::cerr << error.what() << '\n';
-        return 1;
+        record_event(all_attempts, event);
     }
-    return std::cout ? 0 : 1;
+
+    output << "FROZEN\n";
+    print_table(output, teams, frozen_attempts, problem_count);
+
+    output << "FINAL\n";
+    print_table(output, teams, all_attempts, problem_count);
 }
-#endif

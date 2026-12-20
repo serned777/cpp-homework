@@ -1,13 +1,7 @@
 #include <algorithm>
-#include <exception>
-#include <fstream>
-#include <iostream>
 #include <istream>
-#include <iterator>
 #include <ostream>
-#include <sstream>
 #include <string>
-#include <utility>
 #include <vector>
 
 struct Edit {
@@ -29,27 +23,32 @@ public:
         return result;
     }
 
-    void apply(const std::vector<Edit>& changes, int begin, bool left) {
-        Text result;
+    void apply(const std::vector<Edit>& changes, int first_line, bool left_side) {
+        std::vector<std::string> result;
         int position = 0;
-        for (const Edit& change : changes) {
-            if (change.left == left) {
-                int from = change.begin - begin;
-                int to = change.end - begin;
-                result.append(part(position, from).lines);
-                result.append(change.replacement);
-                position = to;
-            }
-        }
-        int end = static_cast<int>(lines.size());
-        result.append(part(position, end).lines);
-        lines = result.lines;
-    }
 
-    void append(const std::vector<std::string>& extra) {
-        for (const std::string& line : extra) {
-            lines.push_back(line);
+        for (const Edit& edit : changes) {
+            if (edit.left != left_side) {
+                continue;
+            }
+
+            int start = edit.begin - first_line;
+            while (position < start) {
+                result.push_back(lines[position]);
+                ++position;
+            }
+
+            for (const std::string& line : edit.replacement) {
+                result.push_back(line);
+            }
+            position = edit.end - first_line;
         }
+
+        while (position < static_cast<int>(lines.size())) {
+            result.push_back(lines[position]);
+            ++position;
+        }
+        lines = result;
     }
 
     void write(std::ostream& output) const {
@@ -60,7 +59,10 @@ public:
 };
 
 bool same_edit(const Edit& a, const Edit& b) {
-    return a.begin == b.begin && a.end == b.end && a.replacement == b.replacement;
+    if (a.begin != b.begin || a.end != b.end) {
+        return false;
+    }
+    return a.replacement == b.replacement;
 }
 
 bool by_position(const Edit& a, const Edit& b) {
@@ -115,14 +117,12 @@ void read_edits(std::istream& input, const Text& base, std::vector<Edit>& edits)
             input >> edit.end >> line_count;
             Text text = read_text(input, line_count);
             edit.replacement = text.lines;
-        }
-        if (command == "COPY") {
+        } else if (command == "COPY") {
             int from, to;
             input >> edit.end >> from >> to;
             Text copy = base.part(from, to);
             edit.replacement = copy.lines;
-        }
-        if (command == "EDIT") {
+        } else if (command == "EDIT") {
             edit.end = edit.begin + 1;
             std::string line = edit_line(input, base.lines[edit.begin]);
             edit.replacement.push_back(line);
@@ -155,26 +155,28 @@ void solve(std::istream& input, std::ostream& output) {
     std::sort(edits.begin(), edits.end(), by_position);
 
     int position = 0;
-    int i = 0;
+    int next_edit = 0;
     int count = static_cast<int>(edits.size());
-    while (i < count) {
-        int begin = edits[i].begin;
-        int end = edits[i].end;
-        base.part(position, begin).write(output);
-
-        std::vector<Edit> group;
-        group.push_back(edits[i]);
-        ++i;
-        if (i < count && same_edit(group[0], edits[i])) {
-            ++i;
+    while (next_edit < count) {
+        int begin = edits[next_edit].begin;
+        int end = edits[next_edit].end;
+        for (int line = position; line < begin; ++line) {
+            output << base.lines[line] << '\n';
         }
 
-        while (i < count && edits[i].begin < end) {
-            group.push_back(edits[i]);
-            if (edits[i].end > end) {
-                end = edits[i].end;
+        std::vector<Edit> group;
+        group.push_back(edits[next_edit]);
+        ++next_edit;
+        if (next_edit < count && same_edit(group[0], edits[next_edit])) {
+            ++next_edit;
+        }
+
+        while (next_edit < count && edits[next_edit].begin < end) {
+            group.push_back(edits[next_edit]);
+            if (edits[next_edit].end > end) {
+                end = edits[next_edit].end;
             }
-            ++i;
+            ++next_edit;
         }
 
         if (group.size() == 1) {
@@ -187,45 +189,7 @@ void solve(std::istream& input, std::ostream& output) {
         }
         position = end;
     }
-    base.part(position, line_count).write(output);
-}
-
-#if !__has_include("solve.hpp")
-namespace {
-void run(std::istream& source) {
-    std::string bytes{std::istreambuf_iterator<char>(source), std::istreambuf_iterator<char>()};
-    std::size_t next = 0;
-    const std::size_t first = bytes.starts_with("\xEF\xBB\xBF") ? 3 : 0;
-    for (std::size_t i = first; i < bytes.size(); ++i) {
-        if (bytes[i] == '\r' && i + 1 < bytes.size() && bytes[i + 1] == '\n') continue;
-        bytes[next++] = bytes[i];
+    for (int line = position; line < line_count; ++line) {
+        output << base.lines[line] << '\n';
     }
-    bytes.resize(next);
-    std::istringstream input(std::move(bytes));
-    solve(input, std::cout);
 }
-}
-
-int main(int argc, char* argv[]) {
-    if (argc > 2) {
-        std::cerr << "Usage: program [input-file]\n";
-        return 2;
-    }
-    try {
-        if (argc == 1) {
-            run(std::cin);
-        } else {
-            std::ifstream file(argv[1]);
-            if (!file) {
-                std::cerr << "Cannot open input file.\n";
-                return 2;
-            }
-            run(file);
-        }
-    } catch (const std::exception& error) {
-        std::cerr << error.what() << '\n';
-        return 1;
-    }
-    return std::cout ? 0 : 1;
-}
-#endif
